@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Perfil;
 use App\Models\Usuario;
+use App\Services\ArchivoViaticoService;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
@@ -403,6 +404,111 @@ class ViaticoApprovalTest extends TestCase
             ->assertSee('14:35');
     }
 
+    public function test_paginacion_usa_controles_bootstrap_de_tamano_normal(): void
+    {
+        foreach (range(1, 26) as $numero) {
+            $this->crearViatico(100, sprintf('VIA-PAGINA-%02d', $numero));
+        }
+
+        $this->actingAs($this->usuario)
+            ->get(route('viaticos.index'))
+            ->assertOk()
+            ->assertSee('<ul class="pagination">', false)
+            ->assertDontSee('<svg', false);
+    }
+
+    public function test_comando_simula_y_comprime_imagen_existente_solo_con_respaldo_confirmado(): void
+    {
+        $contenido = $this->crearImagenGrande();
+        $resultado = app(ArchivoViaticoService::class)->reducir($contenido, 'image/jpeg', 99_999);
+        $this->assertSame('comprimido', $resultado['estado'], $resultado['mensaje'] ?? '');
+        $this->assertLessThan(100_000, $resultado['bytes_nuevos']);
+        $id = $this->crearViatico(100, 'VIA-COMPRIMIR');
+        DB::table('tb_viaticos')->where('id_viatico', $id)->update([
+            'imagen_mime' => 'image/jpeg',
+            'imagen_nombre' => 'boleto-original.jpg',
+            'imagen_boleto' => $contenido,
+            'hash_archivo' => hash('sha256', $contenido),
+        ]);
+
+        $this->artisan('viaticos:comprimir-archivos', ['--id' => $id])
+            ->expectsOutputToContain('MODO SIMULACIÓN')
+            ->assertSuccessful();
+        $this->assertSame(
+            strlen($contenido),
+            strlen((string) DB::table('tb_viaticos')->where('id_viatico', $id)->value('imagen_boleto')),
+        );
+
+        $this->artisan('viaticos:comprimir-archivos', ['--id' => $id, '--aplicar' => true])
+            ->assertFailed();
+
+        $this->artisan('viaticos:comprimir-archivos', [
+            '--id' => $id,
+            '--aplicar' => true,
+            '--respaldo-confirmado' => true,
+        ])->assertSuccessful();
+
+        $viatico = DB::table('tb_viaticos')->where('id_viatico', $id)->first();
+        $this->assertLessThan(100_000, strlen($viatico->imagen_boleto));
+        $this->assertSame('image/jpeg', $viatico->imagen_mime);
+        $this->assertSame('boleto-original.jpg', $viatico->imagen_nombre);
+        $this->assertSame(hash('sha256', $viatico->imagen_boleto), $viatico->hash_archivo);
+    }
+
+    public function test_comando_convierte_pdf_existente_a_jpeg_menor_de_cien_kb(): void
+    {
+        $contenido = $this->crearPdfUnaPagina();
+        $id = $this->crearViatico(100, 'VIA-PDF');
+        DB::table('tb_viaticos')->where('id_viatico', $id)->update([
+            'imagen_mime' => 'application/pdf',
+            'imagen_nombre' => 'boleto.pdf',
+            'imagen_boleto' => $contenido,
+            'hash_archivo' => hash('sha256', $contenido),
+        ]);
+
+        $this->artisan('viaticos:comprimir-archivos', [
+            '--id' => $id,
+            '--aplicar' => true,
+            '--respaldo-confirmado' => true,
+        ])->assertSuccessful();
+
+        $viatico = DB::table('tb_viaticos')->where('id_viatico', $id)->first();
+        $this->assertLessThan(100_000, strlen($viatico->imagen_boleto));
+        $this->assertStringStartsWith(hex2bin('ffd8'), $viatico->imagen_boleto);
+        $this->assertSame('image/jpeg', $viatico->imagen_mime);
+        $this->assertSame('boleto.jpg', $viatico->imagen_nombre);
+        $this->assertSame(hash('sha256', $viatico->imagen_boleto), $viatico->hash_archivo);
+    }
+
+    public function test_comando_genera_resultados_unicos_para_documentos_visualmente_iguales(): void
+    {
+        $primero = $this->crearPdfUnaPagina();
+        $segundo = $primero.PHP_EOL;
+
+        foreach ([$primero, $segundo] as $indice => $contenido) {
+            $id = $this->crearViatico(100, 'VIA-DUPLICADO-'.$indice);
+            DB::table('tb_viaticos')->where('id_viatico', $id)->update([
+                'imagen_mime' => 'application/pdf',
+                'imagen_nombre' => 'boleto-'.$indice.'.pdf',
+                'imagen_boleto' => $contenido,
+                'hash_archivo' => hash('sha256', $contenido),
+            ]);
+        }
+
+        $this->artisan('viaticos:comprimir-archivos', [
+            '--aplicar' => true,
+            '--respaldo-confirmado' => true,
+        ])->assertSuccessful();
+
+        $archivos = DB::table('tb_viaticos')->orderBy('id_viatico')->get();
+        $this->assertCount(2, $archivos);
+        $this->assertNotSame($archivos[0]->hash_archivo, $archivos[1]->hash_archivo);
+        foreach ($archivos as $archivo) {
+            $this->assertLessThan(100_000, strlen($archivo->imagen_boleto));
+            $this->assertSame(hash('sha256', $archivo->imagen_boleto), $archivo->hash_archivo);
+        }
+    }
+
     public function test_filtros_se_mantienen_hasta_entrar_desde_el_menu_superior(): void
     {
         $pendiente = $this->crearViatico(100, 'VIA-PLANTA-PENDIENTE');
@@ -543,5 +649,63 @@ class ViaticoApprovalTest extends TestCase
             'perfil_id' => $perfil->id,
             'activo' => true,
         ]);
+    }
+
+    private function crearImagenGrande(): string
+    {
+        $imagen = imagecreatetruecolor(1600, 1000);
+        $fondo = imagecolorallocate($imagen, 245, 245, 245);
+        imagefill($imagen, 0, 0, $fondo);
+
+        for ($i = 0; $i < 8000; $i++) {
+            $color = imagecolorallocate($imagen, ($i * 37) % 256, ($i * 67) % 256, ($i * 97) % 256);
+            imageline(
+                $imagen,
+                ($i * 29) % 1600,
+                ($i * 43) % 1000,
+                ($i * 71) % 1600,
+                ($i * 89) % 1000,
+                $color,
+            );
+        }
+
+        ob_start();
+        imagejpeg($imagen, null, 100);
+        $contenido = ob_get_clean();
+        imagedestroy($imagen);
+
+        $this->assertIsString($contenido);
+        $this->assertGreaterThan(100_000, strlen($contenido));
+
+        return $contenido;
+    }
+
+    private function crearPdfUnaPagina(): string
+    {
+        $flujo = "BT /F1 24 Tf 72 720 Td (Boleto de prueba) Tj ET\n";
+        $objetos = [
+            '<< /Type /Catalog /Pages 2 0 R >>',
+            '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+            '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>',
+            '<< /Length '.strlen($flujo)." >>\nstream\n{$flujo}endstream",
+            '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+        ];
+        $pdf = "%PDF-1.4\n";
+        $offsets = [0];
+
+        foreach ($objetos as $indice => $objeto) {
+            $offsets[] = strlen($pdf);
+            $numero = $indice + 1;
+            $pdf .= "{$numero} 0 obj\n{$objeto}\nendobj\n";
+        }
+
+        $inicioXref = strlen($pdf);
+        $pdf .= "xref\n0 6\n0000000000 65535 f \n";
+        foreach (array_slice($offsets, 1) as $offset) {
+            $pdf .= sprintf("%010d 00000 n \n", $offset);
+        }
+        $pdf .= "trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{$inicioXref}\n%%EOF\n";
+
+        return $pdf.str_repeat("\n", 110_000);
     }
 }

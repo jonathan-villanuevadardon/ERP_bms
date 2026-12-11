@@ -49,6 +49,22 @@ docker compose -f docker-compose.local.yml exec app php artisan config:clear
 
 No ejecutes `migrate` contra producción. Para revisar con datos reales, usa una copia o base de pruebas que contenga `usuarios`, `perfiles`, `tb_viaticos` y las vistas operativas necesarias.
 
+## Reducir archivos históricos de viáticos
+
+El comando se ejecuta en modo simulación por defecto y muestra el ahorro estimado sin modificar la base:
+
+```bash
+docker compose -f docker-compose.local.yml exec app php artisan viaticos:comprimir-archivos
+```
+
+Para probar un solo registro, agrega `--id=123`. Después de crear y verificar un respaldo recuperable, aplica los cambios explícitamente:
+
+```bash
+docker compose -f docker-compose.local.yml exec app php artisan viaticos:comprimir-archivos --aplicar --respaldo-confirmado
+```
+
+El límite predeterminado es menor de 100 KB decimales. Las imágenes se convierten a JPEG y los PDF se reemplazan por una imagen de su primera página. El comando actualiza de forma conjunta el contenido, MIME, nombre y hash SHA-256; los archivos no procesables se conservan y se reportan.
+
 ## Comandos útiles
 
 ```powershell

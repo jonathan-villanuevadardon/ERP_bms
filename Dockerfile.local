@@ -28,13 +28,16 @@ RUN apt-get update \
         ca-certificates \
         curl \
         freetds-dev \
+        imagemagick \
         libfreetype6-dev \
         libicu-dev \
         libjpeg62-turbo-dev \
         libonig-dev \
         libpng-dev \
+        libwebp-dev \
         libxml2-dev \
         libzip-dev \
+        poppler-utils \
         gnupg2 \
         unixodbc-dev \
         unzip \
@@ -42,8 +45,8 @@ RUN apt-get update \
     && curl -fsSL https://packages.microsoft.com/config/debian/12/prod.list -o /etc/apt/sources.list.d/mssql-release.list \
     && apt-get update \
     && ACCEPT_EULA=Y apt-get install -y --no-install-recommends msodbcsql18 \
-    && docker-php-ext-configure gd --with-freetype --with-jpeg \
-    && docker-php-ext-install -j"$(nproc)" bcmath gd intl mbstring pdo_dblib zip \
+    && docker-php-ext-configure gd --with-freetype --with-jpeg --with-webp \
+    && docker-php-ext-install -j"$(nproc)" bcmath exif gd intl mbstring pdo_dblib zip \
     && pecl install sqlsrv pdo_sqlsrv \
     && docker-php-ext-enable sqlsrv pdo_sqlsrv \
     && a2enmod rewrite \

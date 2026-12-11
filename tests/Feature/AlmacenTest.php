@@ -397,6 +397,49 @@ class AlmacenTest extends TestCase
             ->assertSee($prestamo->folio);
     }
 
+    public function test_prestamo_guarda_ubicacion_de_la_existencia_sin_confiar_en_el_formulario(): void
+    {
+        $herramienta = $this->crearArticulo('HER-UBICACION', 'HERRAMIENTA', 2, 50);
+        $existencia = $this->existenciaEn($herramienta, $this->ubicacionPlanta);
+
+        $this->actingAs($this->usuario)->post(route('prestamos-herramientas.guardar'), [
+            'existencia_id' => $existencia->id,
+            'ubicacion_id' => $this->ubicacionTajo->id,
+            'numero_empleado' => 100,
+            'tipo_asignacion' => 'PRESTAMO',
+            'cantidad' => 1,
+            'fecha_compromiso' => date('Y-m-d', strtotime('+1 day')),
+        ])->assertRedirectToRoute('prestamos-herramientas.index');
+
+        $prestamo = AlmacenPrestamo::query()->firstOrFail();
+        $this->assertSame($this->ubicacionPlanta->id, $prestamo->ubicacion_id);
+        $this->assertDatabaseHas('almacen_movimientos', [
+            'prestamo_id' => $prestamo->id,
+            'tipo' => 'PRESTAMO',
+            'ubicacion_origen_id' => $this->ubicacionPlanta->id,
+        ]);
+        $this->assertSame(1.0, $this->cantidadEn($herramienta, $this->ubicacionPlanta));
+    }
+
+    public function test_prestamo_sin_stock_suficiente_no_deja_registros_parciales(): void
+    {
+        $herramienta = $this->crearArticulo('HER-SIN-STOCK', 'HERRAMIENTA', 1, 50);
+        $existencia = $this->existenciaEn($herramienta, $this->ubicacionPlanta);
+
+        $this->actingAs($this->usuario)->post(route('prestamos-herramientas.guardar'), [
+            'existencia_id' => $existencia->id,
+            'numero_empleado' => 100,
+            'tipo_asignacion' => 'RESGUARDO',
+            'cantidad' => 2,
+        ])->assertSessionHasErrors('cantidad');
+
+        $this->assertDatabaseCount('almacen_prestamos', 0);
+        $this->assertDatabaseCount('almacen_prestamo_movimientos', 0);
+        $this->assertDatabaseCount('almacen_movimientos', 0);
+        $this->assertSame(1.0, $this->cantidadEn($herramienta, $this->ubicacionPlanta));
+        $this->assertSame(1.0, (float) $herramienta->refresh()->stock_actual);
+    }
+
     public function test_herramienta_danada_o_extraviada_se_cierra_sin_regresar_al_stock(): void
     {
         $herramienta = $this->crearArticulo('HER-BAJA', 'HERRAMIENTA', 3, 50);
