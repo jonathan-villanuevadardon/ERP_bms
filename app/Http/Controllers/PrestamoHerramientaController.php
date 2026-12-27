@@ -139,7 +139,8 @@ class PrestamoHerramientaController extends Controller
         }
         SeccionService::autorizar($request->user(), $empleado['seccion']);
         $seccionAlmacen = trim((string) $existencia->ubicacion->almacen->seccion);
-        if ($seccionAlmacen !== '' && $seccionAlmacen !== trim((string) $empleado['seccion'])) {
+        if ($seccionAlmacen !== '' && $seccionAlmacen !== trim((string) $empleado['seccion'])
+            && ! ($request->user()->perfil?->puede_entregar_entre_secciones ?? false)) {
             throw ValidationException::withMessages([
                 'numero_empleado' => 'El trabajador debe pertenecer a la sección asignada al almacén.',
             ]);

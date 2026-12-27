@@ -87,6 +87,17 @@
 </div>
 
 <h5 class="mt-4">Secciones permitidas</h5>
+@if(in_array('puede_entregar_entre_secciones', $permisosDisponibles, true))
+<div class="form-check mb-3">
+    <input class="form-check-input" type="checkbox" id="puede_entregar_entre_secciones" name="puede_entregar_entre_secciones" value="1"
+           aria-describedby="entregas-entre-secciones-ayuda"
+           @checked(old('puede_entregar_entre_secciones', $p?->puede_entregar_entre_secciones ?? false))>
+    <label for="puede_entregar_entre_secciones" class="form-check-label">Permitir préstamos de herramientas y entregas de insumos entre secciones</label>
+    <div id="entregas-entre-secciones-ayuda" class="form-text">Solo entre las secciones permitidas a este perfil y con los permisos del módulo correspondiente. Sin marcar, el trabajador debe pertenecer a la sección del almacén de origen.</div>
+</div>
+@else
+<p class="text-warning small">La autorización de entregas entre secciones requiere la migración pendiente de permisos.</p>
+@endif
 <p class="text-muted small">Dejar sin marcar para permitir todas las secciones.</p>
 <div class="row">
     @foreach($secciones as $s)

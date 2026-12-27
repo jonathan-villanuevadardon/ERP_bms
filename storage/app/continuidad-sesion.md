@@ -1,5 +1,30 @@
 # Continuidad de sesión
 
+## Actualización 2026-12-11
+
+El usuario pidió continuar mañana con las pruebas. Al retomar:
+
+1. Confirmar si ya activó el nuevo permiso en `Almacenista-Tajo`.
+2. Probar con el usuario el caso de un trabajador de Taller 1 que solicita una
+   herramienta o insumo desde otro almacén autorizado al perfil.
+3. Verificar bloqueos en secciones no autorizadas y devolución al almacén original.
+4. No crear movimientos reales ni alterar existencias sin acordar con el usuario
+   los registros y cantidades de prueba.
+5. Recordar que las pruebas automatizadas ya pasaron; falta validación del usuario.
+6. No recrear el contenedor ni borrar datos. Los cambios nuevos siguen sin commit/push.
+
+- Se realizó commit/push de todos los cambios previos: `4edf9ad`, `origin/main`.
+- Se implementó y publicó en el contenedor activo un permiso por perfil para
+  entregar herramientas e insumos entre secciones autorizadas.
+- Nuevo permiso: `puede_entregar_entre_secciones`, desactivado por defecto.
+- Migración 000024 aplicada de forma individual y aditiva; sin borrados.
+- Verificados perfiles previos intactos y conteos de almacén sin cambios.
+- 29 pruebas y 288 aserciones satisfactorias; formularios activos HTTP 200.
+- El usuario debe habilitar el permiso para los perfiles que decida.
+- Detalle y respaldos: `storage/app/entregas-entre-secciones.md`.
+- Los cambios nuevos aún no están en otro commit/push.
+- Se mantiene la precaución de no recrear Docker con la imagen antigua.
+
 Actualizado: 2026-12-08. El usuario pidió continuar mañana y recordar los cambios.
 
 ## Proyecto

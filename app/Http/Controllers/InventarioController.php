@@ -393,7 +393,8 @@ class InventarioController extends Controller
                 throw ValidationException::withMessages(['numero_empleado' => 'Trabajador no encontrado en HC.']);
             }
             SeccionService::autorizar($request->user(), $empleado['seccion']);
-            if (trim((string) $ubicacionOrigen?->almacen?->seccion) !== trim((string) $empleado['seccion'])) {
+            if (trim((string) $ubicacionOrigen?->almacen?->seccion) !== trim((string) $empleado['seccion'])
+                && ! ($request->user()->perfil?->puede_entregar_entre_secciones ?? false)) {
                 throw ValidationException::withMessages([
                     'numero_empleado' => 'El trabajador debe pertenecer a la misma sección que el almacén de origen.',
                 ]);

@@ -762,6 +762,103 @@ class AlmacenTest extends TestCase
         $this->assertTrue($this->ubicacionPlanta->refresh()->activo);
     }
 
+    public function test_prestamo_entre_secciones_requiere_permiso_explicito_del_perfil(): void
+    {
+        $this->usuario->perfil->update(['secciones' => ['PLANTA', 'TAJO']]);
+        $herramienta = $this->crearArticulo('HER-CRUCE', 'HERRAMIENTA', 2, 50);
+        $datos = [
+            'existencia_id' => $this->existenciaEn($herramienta, $this->ubicacionPlanta)->id,
+            'numero_empleado' => 200, 'tipo_asignacion' => 'RESGUARDO', 'cantidad' => 1,
+        ];
+        $this->actingAs($this->usuario)->post(route('prestamos-herramientas.guardar'), $datos)
+            ->assertSessionHasErrors('numero_empleado');
+        $this->assertDatabaseCount('almacen_prestamos', 0);
+        $this->assertSame(2.0, $this->cantidadEn($herramienta, $this->ubicacionPlanta));
+
+        $this->usuario->perfil->update(['puede_entregar_entre_secciones' => true]);
+        $this->post(route('prestamos-herramientas.guardar'), $datos)
+            ->assertRedirectToRoute('prestamos-herramientas.index');
+        $prestamo = AlmacenPrestamo::query()->firstOrFail();
+        $this->assertSame('TAJO', $prestamo->empleado_seccion);
+        $this->assertSame($this->ubicacionPlanta->id, $prestamo->ubicacion_id);
+        $this->post(route('prestamos-herramientas.devolver', $prestamo), ['cantidad' => 1])
+            ->assertRedirectToRoute('prestamos-herramientas.index');
+        $this->assertSame(2.0, $this->cantidadEn($herramienta, $this->ubicacionPlanta));
+        $this->assertDatabaseHas('almacen_movimientos', [
+            'prestamo_id' => $prestamo->id, 'tipo' => 'DEVOLUCION',
+            'ubicacion_destino_id' => $this->ubicacionPlanta->id,
+        ]);
+    }
+
+    public function test_insumos_entre_secciones_requieren_permiso_y_conservan_origen_y_trabajador(): void
+    {
+        $this->usuario->perfil->update([
+            'secciones' => ['PLANTA', 'TAJO'], 'puede_entregar_entre_secciones' => true,
+        ]);
+        $articulo = $this->crearArticulo('MAT-CRUCE', 'MATERIAL', 2, 5);
+        $datos = [
+            'articulo_id' => $articulo->id, 'tipo' => 'SALIDA', 'cantidad' => 1,
+            'numero_empleado' => 200, 'ubicacion_origen_id' => $this->ubicacionPlanta->id,
+        ];
+        $this->actingAs($this->usuario)->post(route('inventario.movimientos.guardar'), $datos)
+            ->assertRedirect();
+        $this->assertSame(1.0, $this->cantidadEn($articulo, $this->ubicacionPlanta));
+        $this->assertDatabaseHas('almacen_movimientos', [
+            'articulo_id' => $articulo->id, 'tipo' => 'SALIDA',
+            'numero_empleado' => 200, 'empleado_seccion' => 'TAJO',
+            'ubicacion_origen_id' => $this->ubicacionPlanta->id,
+        ]);
+
+        $this->usuario->perfil->update(['puede_entregar_entre_secciones' => false]);
+        $this->post(route('inventario.movimientos.guardar'), $datos)
+            ->assertSessionHasErrors('numero_empleado');
+        $this->assertSame(1.0, $this->cantidadEn($articulo, $this->ubicacionPlanta));
+        $this->assertDatabaseCount('almacen_movimientos', 1);
+    }
+
+    public function test_permiso_entre_secciones_no_permite_almacen_ni_trabajador_ajenos(): void
+    {
+        $herramienta = $this->crearArticulo('HER-RESTRINGIDA', 'HERRAMIENTA', 2, 50);
+        $material = $this->crearArticulo('MAT-RESTRINGIDO', 'MATERIAL', 2, 5);
+        foreach ([['PLANTA'], ['TAJO']] as $secciones) {
+            $this->usuario->perfil->update([
+                'secciones' => $secciones, 'puede_entregar_entre_secciones' => true,
+            ]);
+            $this->actingAs($this->usuario)->post(route('prestamos-herramientas.guardar'), [
+                'existencia_id' => $this->existenciaEn($herramienta, $this->ubicacionPlanta)->id,
+                'numero_empleado' => 200, 'tipo_asignacion' => 'RESGUARDO', 'cantidad' => 1,
+            ])->assertForbidden();
+            $this->post(route('inventario.movimientos.guardar'), [
+                'articulo_id' => $material->id, 'tipo' => 'SALIDA', 'cantidad' => 1,
+                'numero_empleado' => 200, 'ubicacion_origen_id' => $this->ubicacionPlanta->id,
+            ])->assertForbidden();
+        }
+        $this->assertDatabaseCount('almacen_prestamos', 0);
+        $this->assertDatabaseCount('almacen_movimientos', 0);
+        $this->assertSame(2.0, $this->cantidadEn($herramienta, $this->ubicacionPlanta));
+        $this->assertSame(2.0, $this->cantidadEn($material, $this->ubicacionPlanta));
+    }
+
+    public function test_admin_puede_configurar_y_retirar_permiso_entre_secciones_desde_perfiles(): void
+    {
+        $this->usuario->perfil->update(['es_admin' => true]);
+        $perfil = Perfil::query()->create(['nombre' => 'Almacenista Tajo', 'slug' => 'almacenista-tajo']);
+        $datos = [
+            'nombre' => $perfil->nombre, 'slug' => $perfil->slug,
+            'puede_gestionar_inventario' => 1, 'puede_gestionar_prestamos_herramientas' => 1,
+            'secciones' => ['PLANTA', 'TAJO'],
+        ];
+        $this->actingAs($this->usuario)->put(route('perfiles.update', $perfil), [
+            ...$datos, 'puede_entregar_entre_secciones' => 1,
+        ])->assertRedirectToRoute('perfiles.index');
+        $this->assertTrue($perfil->refresh()->puede_entregar_entre_secciones);
+        $this->assertSame(['PLANTA', 'TAJO'], $perfil->secciones);
+        $this->get(route('perfiles.edit', $perfil))->assertOk()
+            ->assertSee('Permitir préstamos de herramientas y entregas de insumos entre secciones');
+        $this->put(route('perfiles.update', $perfil), $datos)->assertRedirectToRoute('perfiles.index');
+        $this->assertFalse($perfil->refresh()->puede_entregar_entre_secciones);
+    }
+
     private function crearArticulo(string $sku, string $tipo, float $stock, float $costo): AlmacenArticulo
     {
         $articulo = AlmacenArticulo::query()->create([
@@ -794,8 +891,10 @@ class AlmacenTest extends TestCase
             $table->id();
             $table->string('nombre');
             $table->string('slug')->unique();
+            $table->string('descripcion')->nullable();
             $table->boolean('puede_gestionar_inventario')->default(false);
             $table->boolean('puede_gestionar_prestamos_herramientas')->default(false);
+            $table->boolean('puede_entregar_entre_secciones')->default(false);
             $table->boolean('es_admin')->default(false);
             $table->json('secciones')->nullable();
             $table->timestamps();

@@ -30,6 +30,7 @@ class AlmacenMigrationsTest extends TestCase
         $multiAlmacen = require database_path('migrations/2024_01_01_000021_add_multi_warehouse_inventory.php');
         $ajustesCosto = require database_path('migrations/2024_01_01_000022_create_almacen_ajustes_costo_table.php');
         $bajasPrestamos = require database_path('migrations/2024_01_01_000023_add_bajas_to_almacen_prestamos.php');
+        $entregasEntreSecciones = require database_path('migrations/2024_01_01_000024_add_cross_section_deliveries_to_perfiles.php');
 
         $permisos->up();
         $inventario->up();
@@ -57,6 +58,12 @@ class AlmacenMigrationsTest extends TestCase
         $multiAlmacen->up();
         $ajustesCosto->up();
         $bajasPrestamos->up();
+        $perfilExistente = DB::table('perfiles')->insertGetId(['es_admin' => false]);
+        $entregasEntreSecciones->up();
+        $entregasEntreSecciones->up();
+        $this->assertDatabaseHas('perfiles', [
+            'id' => $perfilExistente, 'puede_entregar_entre_secciones' => false,
+        ]);
 
         $this->assertTrue(Schema::hasColumns('perfiles', [
             'puede_gestionar_inventario',
@@ -85,10 +92,13 @@ class AlmacenMigrationsTest extends TestCase
             'articulo_id' => $articulo, 'ubicacion_id' => $ubicacionLegada->id, 'cantidad' => 5,
         ]);
         $this->assertDatabaseHas('almacen_prestamos', ['id' => $prestamo, 'ubicacion_id' => $ubicacionLegada->id]);
+        $this->assertDatabaseHas('almacen_prestamos', ['id' => $prestamo, 'folio' => 'PRE-LEG-001']);
 
         DB::table('almacen_existencias')->where('articulo_id', $articulo)->update(['cantidad' => 7]);
         DB::table('almacen_articulos')->where('id', $articulo)->update(['stock_actual' => 999]);
 
+        $entregasEntreSecciones->down();
+        $this->assertDatabaseHas('perfiles', ['id' => $perfilExistente, 'es_admin' => false]);
         $bajasPrestamos->down();
         $ajustesCosto->down();
         $multiAlmacen->down();

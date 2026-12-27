@@ -45,6 +45,7 @@ class Perfil extends Model
         'puede_gestionar_viaticos',
         'puede_gestionar_inventario',
         'puede_gestionar_prestamos_herramientas',
+        'puede_entregar_entre_secciones',
         'secciones',
     ];
 
@@ -68,6 +69,7 @@ class Perfil extends Model
         'puede_gestionar_viaticos' => 'boolean',
         'puede_gestionar_inventario' => 'boolean',
         'puede_gestionar_prestamos_herramientas' => 'boolean',
+        'puede_entregar_entre_secciones' => 'boolean',
     ];
 
     /**

@@ -34,6 +34,7 @@ class PerfilController extends Controller
         'puede_gestionar_viaticos',
         'puede_gestionar_inventario',
         'puede_gestionar_prestamos_herramientas',
+        'puede_entregar_entre_secciones',
     ];
 
     /**
