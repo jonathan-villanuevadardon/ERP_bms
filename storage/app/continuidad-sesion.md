@@ -1,5 +1,56 @@
 # Continuidad de sesión
 
+## Actualización 2026-12-26: segunda semana y Excel de viáticos
+
+- Se agregó `semana_pagar_2`, opcional, validada igual que la primera semana.
+  Se incluyen cualquiera de las dos semanas, no las semanas intermedias.
+- Funciona con solo la segunda semana y conserva ambos filtros en sesión.
+- Botón Exportar a Excel dentro del formulario GET: envía los valores actuales,
+  incluso si todavía no se presionó Filtrar.
+- Nueva ruta `viaticos.exportar`, protegida por los permisos del módulo.
+- Listado y exportación comparten resolución de filtros y consulta autorizada.
+- Exporta todos los resultados, no solo la página actual; consulta por bloques,
+  orden estable, sin cargar imágenes o archivos de boletos.
+- Nuevo `app/Exports/ViaticosExport.php`: 17 columnas, identificadores como texto,
+  costo numérico con dos decimales, fechas legibles y textos sin fórmulas.
+- 35 pruebas, 286 aserciones satisfactorias. Se verificó un XLSX real,
+  permisos, filtros combinados, sesión y exportación de más de una página.
+- Publicados controlador, vista, exportador y rutas en `erpbms-app-1`.
+  Se limpiaron cachés de rutas y vistas; no se recreó Docker.
+- Se verificaron las rutas ajenas a exportación y los métodos de captura,
+  edición y aprobación antes de publicar: sin cambios.
+- Respaldo de archivos reemplazados:
+  `C:\Users\SERVIDOR\AppData\Local\Temp\opencode\erp-bms-excel-viaticos-1798337648397`.
+- Listado y exportación en SQL Server con filtros de prueba: HTTP 200.
+  Conteo de viáticos antes/después sin cambios; no se modificó el esquema.
+- Todos los cambios de filtros y Excel siguen pendientes de nuevo commit/push.
+- Continúa la precaución de reconstruir la imagen actualizada y respaldar
+  archivos persistentes antes de una futura recreación del contenedor.
+
+## Actualización 2026-12-26: filtros de viáticos
+
+- Antes de modificar, se realizó commit/push de los permisos entre secciones:
+  `b3fc297`, publicado en `origin/main`. Se confirmó carpeta limpia.
+- Se agregaron filtros de número de empleado exacto y semana de pago exacta
+  (`semana_pagar`, texto de hasta 20 caracteres, ejemplo `2026-W41`).
+- Se combinan con área y estatus; se conservan en sesión al revisar y paginar.
+- Se agregaron botón Filtrar y enlace Limpiar filtros.
+- Se mantienen las restricciones por sección y el flujo de siguiente revisión.
+- Archivos modificados: `app/Http/Controllers/ViaticoController.php`,
+  `resources/views/viaticos/index.blade.php` y
+  `tests/Feature/ViaticoApprovalTest.php`.
+- 30 pruebas de viáticos y 183 aserciones satisfactorias, ejecutadas en
+  contenedor aislado sin red y con SQLite en memoria.
+- Se verificó que los dos archivos activos coincidieran con la base Git antes
+  de reemplazarlos; se respaldaron y se copiaron al contenedor `erpbms-app-1`.
+- Respaldo: `C:\Users\SERVIDOR\AppData\Local\Temp\opencode\erp-bms-filtros-viaticos-1798337186761`.
+- Caché de vistas limpiada. GET internos autenticados en SQL Server, sin filtro,
+  por empleado, por semana y combinados: todos HTTP 200; campos visibles.
+- No se cambió el esquema ni se modificaron registros de negocio.
+- No se reconstruyó ni recreó Docker. Sigue pendiente reconstruir la imagen
+  actualizada antes de una futura recreación, con respaldo de archivos persistentes.
+- Los cambios de filtros aún no tienen nuevo commit/push.
+
 ## Actualización 2026-12-11
 
 El usuario pidió continuar mañana con las pruebas. Al retomar:

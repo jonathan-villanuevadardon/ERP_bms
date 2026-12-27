@@ -2,14 +2,19 @@
 
 namespace Tests\Feature;
 
+use App\Exports\ViaticosExport;
 use App\Models\Perfil;
 use App\Models\Usuario;
+use App\Models\Viatico;
 use App\Services\ArchivoViaticoService;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
+use Maatwebsite\Excel\Facades\Excel;
+use PhpOffice\PhpSpreadsheet\Cell\DataType;
+use PhpOffice\PhpSpreadsheet\IOFactory;
 use Tests\TestCase;
 
 class ViaticoApprovalTest extends TestCase
@@ -601,6 +606,212 @@ class ViaticoApprovalTest extends TestCase
             ->assertSee('Terminaste la revisión, pero hay boletos pendientes sin asignación de semana.')
             ->assertSee('Salir al visor')
             ->assertDontSee('Seguir revisando pendientes');
+    }
+
+    public function test_filtra_viaticos_por_numero_de_empleado_exacto(): void
+    {
+        $this->crearViatico(100, 'VIA-EMPLEADO-100');
+        $this->crearViatico(200, 'VIA-EMPLEADO-200');
+        $this->crearViatico(1000, 'VIA-EMPLEADO-1000');
+
+        $this->actingAs($this->usuario)->get(route('viaticos.index', ['numero_empleado' => 100]))
+            ->assertOk()
+            ->assertSee('VIA-EMPLEADO-100')
+            ->assertDontSee('VIA-EMPLEADO-200')
+            ->assertDontSee('VIA-EMPLEADO-1000');
+    }
+
+    public function test_filtra_viaticos_por_semana_de_pago_exacta(): void
+    {
+        $this->crearViatico(100, 'VIA-SEMANA-41');
+        $otraSemana = $this->crearViatico(100, 'VIA-SEMANA-42');
+        $sinSemana = $this->crearViatico(100, 'VIA-SEMANA-VACIA');
+        DB::table('tb_viaticos')->where('id_viatico', $otraSemana)->update(['semana_pagar' => '2026-W42']);
+        DB::table('tb_viaticos')->where('id_viatico', $sinSemana)->update(['semana_pagar' => null]);
+
+        $this->actingAs($this->usuario)->get(route('viaticos.index', ['semana_pagar' => '2026-W41']))
+            ->assertOk()
+            ->assertSee('VIA-SEMANA-41')
+            ->assertDontSee('VIA-SEMANA-42')
+            ->assertDontSee('VIA-SEMANA-VACIA');
+    }
+
+    public function test_nuevos_filtros_se_combinan_persisten_y_se_pueden_limpiar(): void
+    {
+        $seleccionado = $this->crearViatico(100, 'VIA-COMBINADO');
+        $otraSemana = $this->crearViatico(100, 'VIA-OTRA-SEMANA');
+        $aprobado = $this->crearViatico(100, 'VIA-OTRO-ESTATUS');
+        $this->crearViatico(200, 'VIA-OTRO-EMPLEADO');
+        DB::table('tb_viaticos')->where('id_viatico', $otraSemana)->update(['semana_pagar' => '2026-W42']);
+        DB::table('tb_viaticos')->where('id_viatico', $aprobado)->update(['estatus_aprobacion' => 'APROBADO']);
+        $filtros = [
+            'numero_empleado' => '100', 'semana_pagar' => '2026-W41',
+            'seccion' => 'PLANTA', 'estatus' => 'PENDIENTE_REVISION',
+        ];
+        $this->actingAs($this->usuario)->get(route('viaticos.index', $filtros))
+            ->assertOk()->assertSessionHas('viaticos.filtros', $filtros);
+        $this->get(route('viaticos.editar', $seleccionado))->assertOk();
+        $this->get(route('viaticos.index'))->assertOk()
+            ->assertSee('VIA-COMBINADO')
+            ->assertDontSee('VIA-OTRA-SEMANA')
+            ->assertDontSee('VIA-OTRO-ESTATUS')
+            ->assertDontSee('VIA-OTRO-EMPLEADO')
+            ->assertSee('value="100"', false)
+            ->assertSee('value="2026-W41"', false);
+
+        $this->get(route('viaticos.index', ['reiniciar_filtros' => 1]))
+            ->assertRedirectToRoute('viaticos.index')->assertSessionMissing('viaticos.filtros');
+        $this->get(route('viaticos.index'))->assertOk()
+            ->assertSee('VIA-COMBINADO')->assertSee('VIA-OTRA-SEMANA')
+            ->assertSee('VIA-OTRO-ESTATUS')->assertSee('VIA-OTRO-EMPLEADO');
+    }
+
+    public function test_filtros_de_empleado_y_semana_no_exponen_secciones_ajenas(): void
+    {
+        $this->crearViatico(100, 'VIA-PERMITIDO');
+        $this->crearViatico(200, 'VIA-RESTRINGIDO');
+        $this->actingAs($this->crearUsuarioSeccion('PLANTA'))
+            ->get(route('viaticos.index', ['numero_empleado' => 200, 'semana_pagar' => '2026-W41']))
+            ->assertOk()->assertDontSee('VIA-RESTRINGIDO')->assertDontSee('VIA-PERMITIDO');
+    }
+
+    public function test_nuevos_filtros_validan_numero_y_longitud_de_semana(): void
+    {
+        $this->actingAs($this->usuario);
+        foreach (['abc', '0', '-1', '1.5', '9223372036854775808'] as $numero) {
+            $this->get(route('viaticos.index', ['numero_empleado' => $numero]))
+                ->assertSessionHasErrors('numero_empleado');
+        }
+        $this->get(route('viaticos.index', ['semana_pagar' => str_repeat('A', 21)]))
+            ->assertSessionHasErrors('semana_pagar');
+    }
+
+    public function test_paginacion_y_revision_siguiente_respetan_nuevos_filtros(): void
+    {
+        for ($i = 0; $i < 27; $i++) {
+            $this->crearViatico(100, 'VIA-PAGINA-'.$i);
+        }
+        $ajeno = $this->crearViatico(200, 'VIA-FUERA-FILTRO');
+        $this->actingAs($this->usuario)->get(route('viaticos.index', [
+            'numero_empleado' => 100, 'semana_pagar' => '2026-W41',
+        ]))->assertOk()->assertSee('page=2', false)
+            ->assertSee('numero_empleado=100', false)->assertSee('semana_pagar=2026-W41', false);
+        $this->get(route('viaticos.index', ['page' => 2]))->assertOk()
+            ->assertDontSee('VIA-FUERA-FILTRO');
+        $this->withSession(['continuar_revision' => true])->get(route('viaticos.index'))
+            ->assertOk()->assertSee('Seguir revisando pendientes')
+            ->assertDontSee(route('viaticos.editar', $ajeno), false);
+    }
+
+    public function test_segunda_semana_incluye_ambas_semanas_y_se_conserva(): void
+    {
+        $this->crearViatico(100, 'VIA-PRIMERA-SEMANA');
+        $segunda = $this->crearViatico(100, 'VIA-SEGUNDA-SEMANA');
+        $tercera = $this->crearViatico(100, 'VIA-TERCERA-SEMANA');
+        DB::table('tb_viaticos')->where('id_viatico', $segunda)->update(['semana_pagar' => '2026-W43']);
+        DB::table('tb_viaticos')->where('id_viatico', $tercera)->update(['semana_pagar' => '2026-W42']);
+        $this->actingAs($this->usuario)->get(route('viaticos.index', [
+            'semana_pagar' => '2026-W41', 'semana_pagar_2' => '2026-W43',
+        ]))->assertOk()->assertSee('VIA-PRIMERA-SEMANA')->assertSee('VIA-SEGUNDA-SEMANA')
+            ->assertDontSee('VIA-TERCERA-SEMANA')->assertSee('Exportar a Excel');
+        $this->get(route('viaticos.index'))->assertOk()
+            ->assertSee('VIA-PRIMERA-SEMANA')->assertSee('VIA-SEGUNDA-SEMANA')
+            ->assertDontSee('VIA-TERCERA-SEMANA')->assertSee('value="2026-W43"', false);
+        $this->get(route('viaticos.index', ['semana_pagar_2' => '2026-W43']))->assertOk()
+            ->assertSee('VIA-SEGUNDA-SEMANA')->assertDontSee('VIA-PRIMERA-SEMANA');
+        $this->get(route('viaticos.index', ['reiniciar_filtros' => 1]))
+            ->assertRedirectToRoute('viaticos.index')->assertSessionMissing('viaticos.filtros');
+    }
+
+    public function test_excel_exporta_todas_las_paginas_y_respeta_todos_los_filtros(): void
+    {
+        for ($i = 0; $i < 30; $i++) {
+            $id = $this->crearViatico(100, 'VIA-EXPORTAR-'.$i);
+            DB::table('tb_viaticos')->where('id_viatico', $id)->update([
+                'semana_pagar' => $i % 2 === 0 ? '2026-W41' : '2026-W43',
+            ]);
+        }
+        $otraSemana = $this->crearViatico(100, 'VIA-EXCLUIR-SEMANA');
+        DB::table('tb_viaticos')->where('id_viatico', $otraSemana)->update(['semana_pagar' => '2026-W42']);
+        $aprobado = $this->crearViatico(100, 'VIA-EXCLUIR-ESTATUS');
+        DB::table('tb_viaticos')->where('id_viatico', $aprobado)->update(['estatus_aprobacion' => 'APROBADO']);
+        $this->crearViatico(200, 'VIA-EXCLUIR-EMPLEADO');
+        Excel::fake();
+        Excel::matchByRegex();
+        $this->actingAs($this->usuario)->get(route('viaticos.exportar', [
+            'numero_empleado' => 100, 'semana_pagar' => '2026-W41',
+            'semana_pagar_2' => '2026-W43', 'seccion' => 'PLANTA',
+            'estatus' => 'PENDIENTE_REVISION', 'page' => 2,
+        ]))->assertOk();
+        Excel::assertDownloaded('/^viaticos_\\d{8}_\\d{6}\\.xlsx$/', function (ViaticosExport $export) {
+            $filas = $export->query()->get();
+            $this->assertCount(30, $filas);
+            foreach ($filas as $fila) {
+                $this->assertStringStartsWith('VIA-EXPORTAR-', $fila->folio_ingreso);
+                $this->assertArrayNotHasKey('imagen_boleto', $fila->getAttributes());
+            }
+
+            return true;
+        });
+    }
+
+    public function test_excel_usa_filtros_guardados_y_no_expone_secciones_ajenas(): void
+    {
+        $this->crearViatico(100, 'VIA-PLANTA-EXPORTACION');
+        $this->crearViatico(200, 'VIA-TAJO-NO-EXPORTAR');
+        $this->actingAs($this->crearUsuarioSeccion('PLANTA'))->get(route('viaticos.index', [
+            'semana_pagar_2' => '2026-W41',
+        ]))->assertOk();
+        Excel::fake();
+        Excel::matchByRegex();
+        $this->get(route('viaticos.exportar'))->assertOk();
+        Excel::assertDownloaded('/^viaticos_\\d{8}_\\d{6}\\.xlsx$/', function (ViaticosExport $export) {
+            $filas = $export->query()->get();
+            $this->assertCount(1, $filas);
+            $this->assertSame('VIA-PLANTA-EXPORTACION', $filas->first()->folio_ingreso);
+
+            return true;
+        });
+        $this->get(route('viaticos.exportar', ['seccion' => 'TAJO']))
+            ->assertSessionHasErrors('seccion');
+    }
+
+    public function test_exportacion_requiere_permiso_y_valida_la_segunda_semana(): void
+    {
+        $this->actingAs($this->usuario)->get(route('viaticos.exportar', [
+            'semana_pagar_2' => str_repeat('A', 21),
+        ]))->assertSessionHasErrors('semana_pagar_2');
+        $this->get(route('viaticos.index', ['semana_pagar_2' => ['2026-W41']]))
+            ->assertSessionHasErrors('semana_pagar_2');
+        $this->usuario->perfil->update(['puede_gestionar_viaticos' => false]);
+        $this->get(route('viaticos.exportar'))->assertForbidden();
+    }
+
+    public function test_archivo_excel_real_conserva_identificadores_costos_y_textos_sin_formulas(): void
+    {
+        $id = $this->crearViatico(100, 'VIA-XLSX-REAL');
+        DB::table('tb_viaticos')->where('id_viatico', $id)->update([
+            'numero_empleado' => '9223372036854775807',
+            'nombre_persona' => '=1+1', 'referencia_boleto' => '=SUM(1,2)',
+            'costo' => 123.45,
+        ]);
+        $export = new ViaticosExport(Viatico::query()->where('id_viatico', $id));
+        $archivo = tempnam(sys_get_temp_dir(), 'viaticos-test-');
+        try {
+            file_put_contents($archivo, Excel::raw($export, \Maatwebsite\Excel\Excel::XLSX));
+            $libro = IOFactory::load($archivo);
+            $hoja = $libro->getActiveSheet();
+            $this->assertSame('Folio', $hoja->getCell('A1')->getValue());
+            $this->assertSame('9223372036854775807', $hoja->getCell('B2')->getValue());
+            $this->assertSame(DataType::TYPE_STRING, $hoja->getCell('B2')->getDataType());
+            $this->assertSame('=1+1', $hoja->getCell('C2')->getValue());
+            $this->assertSame(DataType::TYPE_STRING, $hoja->getCell('C2')->getDataType());
+            $this->assertSame(DataType::TYPE_STRING, $hoja->getCell('L2')->getDataType());
+            $this->assertSame(123.45, $hoja->getCell('H2')->getValue());
+            $this->assertSame(DataType::TYPE_NUMERIC, $hoja->getCell('H2')->getDataType());
+        } finally {
+            unlink($archivo);
+        }
     }
 
     private function crearViatico(

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Exports\ViaticosExport;
 use App\Models\Viatico;
 use App\Services\EmpleadoService;
 use App\Services\SeccionService;
@@ -11,6 +12,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
+use Maatwebsite\Excel\Facades\Excel;
 use PDO;
 use PDOException;
 
@@ -26,17 +28,14 @@ class ViaticoController extends Controller
         'RECHAZADO',
     ];
 
-    public function index(Request $request)
+    private function resolverFiltros(Request $request): array
     {
-        if ($request->boolean('reiniciar_filtros')) {
-            $request->session()->forget(self::FILTROS_SESION);
-
-            return redirect()->route('viaticos.index');
-        }
-
         $secciones = SeccionService::disponiblesPara($request->user());
         $puedeVerErroresAsignacion = SeccionService::permitidas($request->user()) === null;
         $reglas = [
+            'numero_empleado' => ['nullable', 'integer', 'min:1', 'max:9223372036854775807'],
+            'semana_pagar' => ['nullable', 'string', 'max:20'],
+            'semana_pagar_2' => ['nullable', 'string', 'max:20'],
             'estatus' => ['nullable', Rule::in(self::ESTATUS)],
             'seccion' => [
                 'nullable',
@@ -46,7 +45,7 @@ class ViaticoController extends Controller
             ],
         ];
 
-        if ($request->hasAny(['estatus', 'seccion'])) {
+        if ($request->hasAny(['estatus', 'seccion', 'numero_empleado', 'semana_pagar', 'semana_pagar_2'])) {
             $filtros = array_filter(
                 $request->validate($reglas),
                 fn ($valor) => filled($valor),
@@ -62,14 +61,39 @@ class ViaticoController extends Controller
             $filtros = array_filter([
                 'estatus' => in_array($estatus, self::ESTATUS, true) ? $estatus : null,
                 'seccion' => in_array($area, $areasPermitidas, true) ? $area : null,
+                'numero_empleado' => filter_var($guardados['numero_empleado'] ?? null, FILTER_VALIDATE_INT, [
+                    'options' => ['min_range' => 1],
+                ]) ?: null,
+                'semana_pagar' => is_string($guardados['semana_pagar'] ?? null)
+                    && mb_strlen($guardados['semana_pagar']) <= 20
+                        ? trim($guardados['semana_pagar']) : null,
+                'semana_pagar_2' => is_string($guardados['semana_pagar_2'] ?? null)
+                    && mb_strlen($guardados['semana_pagar_2']) <= 20
+                        ? trim($guardados['semana_pagar_2']) : null,
             ]);
             $request->session()->put(self::FILTROS_SESION, $filtros);
         }
 
+        return [$filtros, $secciones, $puedeVerErroresAsignacion];
+    }
+
+    private function consultaFiltrada(Request $request, array $filtros): Builder
+    {
         $status = $filtros['estatus'] ?? null;
         $seccion = $filtros['seccion'] ?? null;
+        $numeroEmpleado = $filtros['numero_empleado'] ?? null;
+        $semanas = array_values(array_unique(array_filter([
+            $filtros['semana_pagar'] ?? null,
+            $filtros['semana_pagar_2'] ?? null,
+        ], fn ($valor) => filled($valor))));
 
         $consulta = $this->consultaVisible($request);
+        if ($numeroEmpleado !== null) {
+            $consulta->where('numero_empleado', (string) $numeroEmpleado);
+        }
+        if ($semanas !== []) {
+            $consulta->whereIn(DB::raw('LTRIM(RTRIM(semana_pagar))'), $semanas);
+        }
         if ($seccion === self::SIN_ASIGNACION) {
             $comparacion = $this->comparacionEmpleado('empleado_filtro');
             $consulta->whereNotExists(function ($empleados) use ($comparacion) {
@@ -98,8 +122,32 @@ class ViaticoController extends Controller
             ->when($status, fn ($query) => $query->where('estatus_aprobacion', $status))
             ->when(! $status, fn ($query) => $query->where('estatus_aprobacion', '<>', 'RECHAZADO'))
             ->orderByRaw("CASE WHEN estatus_aprobacion = 'PENDIENTE_REVISION' THEN 0 ELSE 1 END")
-            ->orderByDesc('fecha_ingreso');
+            ->orderByDesc('fecha_ingreso')
+            ->orderByDesc('id_viatico');
 
+        return $consulta;
+    }
+
+    public function exportar(Request $request)
+    {
+        [$filtros] = $this->resolverFiltros($request);
+
+        return Excel::download(
+            new ViaticosExport($this->consultaFiltrada($request, $filtros)),
+            'viaticos_'.now()->format('Ymd_His').'.xlsx',
+        );
+    }
+
+    public function index(Request $request)
+    {
+        if ($request->boolean('reiniciar_filtros')) {
+            $request->session()->forget(self::FILTROS_SESION);
+
+            return redirect()->route('viaticos.index');
+        }
+
+        [$filtros, $secciones, $puedeVerErroresAsignacion] = $this->resolverFiltros($request);
+        $consulta = $this->consultaFiltrada($request, $filtros);
         $siguienteRevision = null;
         $pendientesSinSemana = 0;
         $puedeAprobar = $request->user()->esAdmin()
@@ -129,8 +177,11 @@ class ViaticoController extends Controller
             'viaticos' => $viaticos,
             'siguienteRevision' => $siguienteRevision,
             'pendientesSinSemana' => $pendientesSinSemana,
-            'estatusSeleccionado' => $status,
-            'seccionSeleccionada' => $seccion,
+            'estatusSeleccionado' => $filtros['estatus'] ?? null,
+            'seccionSeleccionada' => $filtros['seccion'] ?? null,
+            'numeroEmpleadoSeleccionado' => $filtros['numero_empleado'] ?? null,
+            'semanaPagoSeleccionada' => $filtros['semana_pagar'] ?? null,
+            'segundaSemanaPagoSeleccionada' => $filtros['semana_pagar_2'] ?? null,
             'secciones' => $secciones,
             'puedeVerErroresAsignacion' => $puedeVerErroresAsignacion,
             'valorSinAsignacion' => self::SIN_ASIGNACION,

@@ -161,6 +161,7 @@ Route::middleware(['auth', VerificarPerfil::class])->group(function () {
     */
     Route::prefix('viaticos')->name('viaticos.')->middleware('permiso:puede_gestionar_viaticos')->group(function () {
         Route::get('/', [ViaticoController::class, 'index'])->name('index');
+        Route::get('exportar', [ViaticoController::class, 'exportar'])->name('exportar');
         Route::get('crear', [ViaticoController::class, 'create'])->name('crear');
         Route::post('/', [ViaticoController::class, 'store'])->name('guardar');
         Route::get('{viatico}/editar', [ViaticoController::class, 'edit'])->name('editar');

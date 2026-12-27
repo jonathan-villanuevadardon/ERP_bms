@@ -12,8 +12,12 @@
     </div>
     <div class="d-flex flex-wrap align-items-center justify-content-end gap-2">
         <a href="{{ route('viaticos.crear') }}" class="btn btn-sm btn-primary">Capturar viático</a>
-        <form method="GET" action="{{ route('viaticos.index') }}" class="d-flex flex-wrap align-items-center gap-2">
-            <label for="seccion" class="small text-muted">Área</label>
+    </div>
+</div>
+
+<form method="GET" action="{{ route('viaticos.index') }}" class="d-flex flex-wrap align-items-end gap-3 mb-3">
+        <div>
+            <label for="seccion" class="form-label small">Área</label>
             <select name="seccion" id="seccion" class="form-select form-select-sm w-auto" onchange="this.form.submit()">
                 <option value="">Todas las áreas</option>
                 @foreach($secciones as $seccion)
@@ -23,16 +27,37 @@
                     <option value="{{ $valorSinAsignacion }}" @selected($seccionSeleccionada === $valorSinAsignacion)>Error de asignación</option>
                 @endif
             </select>
-            <label for="estatus" class="small text-muted ms-1">Estatus</label>
+        </div>
+        <div>
+            <label for="estatus" class="form-label small">Estatus</label>
             <select name="estatus" id="estatus" class="form-select form-select-sm" onchange="this.form.submit()">
                 <option value="">Pendientes y aprobados</option>
                 <option value="PENDIENTE_REVISION" @selected($estatusSeleccionado === 'PENDIENTE_REVISION')>Pendientes</option>
                 <option value="APROBADO" @selected($estatusSeleccionado === 'APROBADO')>Aprobados</option>
                 <option value="RECHAZADO" @selected($estatusSeleccionado === 'RECHAZADO')>Rechazados</option>
             </select>
-        </form>
-    </div>
-</div>
+        </div>
+        <div>
+            <label for="numero_empleado" class="form-label small">Número de empleado</label>
+            <input type="number" name="numero_empleado" id="numero_empleado" class="form-control form-control-sm"
+                   min="1" max="9223372036854775807" step="1" placeholder="Ej. 100"
+                   value="{{ $numeroEmpleadoSeleccionado }}">
+        </div>
+        <div>
+            <label for="semana_pagar" class="form-label small">Semana de pago 1</label>
+            <input type="text" name="semana_pagar" id="semana_pagar" class="form-control form-control-sm"
+                   maxlength="20" placeholder="Ej. 2026-W41" value="{{ $semanaPagoSeleccionada }}">
+        </div>
+        <div>
+            <label for="semana_pagar_2" class="form-label small">Semana de pago 2 (opcional)</label>
+            <input type="text" name="semana_pagar_2" id="semana_pagar_2" class="form-control form-control-sm"
+                   maxlength="20" placeholder="Ej. 2026-W42" value="{{ $segundaSemanaPagoSeleccionada }}">
+        </div>
+        <button type="submit" class="btn btn-sm btn-primary">Filtrar</button>
+        <button type="submit" formaction="{{ route('viaticos.exportar') }}" class="btn btn-sm btn-success">Exportar a Excel</button>
+        <a href="{{ route('viaticos.index', ['reiniciar_filtros' => 1]) }}" class="btn btn-sm btn-outline-secondary">Limpiar filtros</a>
+</form>
+<p class="small text-muted">Al indicar dos semanas se incluyen ambas, no un rango. Excel incluye todos los resultados de los filtros, no solo la página actual.</p>
 
 <div class="card shadow-sm">
     <div class="table-responsive">
